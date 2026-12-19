@@ -1,0 +1,19 @@
+{
+  "name": "etsy-uploader",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Upload listing folders to your Etsy shop as drafts via the Etsy Open API v3",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "build:ui": "npm --prefix ui run build",
+    "setup": "npm --prefix ui install && npm --prefix ui run build",
+    "login": "node etsy.mjs login",
+    "info": "node etsy.mjs info",
+    "validate": "node etsy.mjs validate",
+    "upload": "node etsy.mjs upload"
+  }
+}

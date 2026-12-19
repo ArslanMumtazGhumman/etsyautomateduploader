@@ -1,0 +1,8 @@
+node_modules/
+ui/node_modules/
+ui/dist/
+config.json
+tokens.json
+upload-log.csv
+.etsy-upload.json
+listings/.deleted/

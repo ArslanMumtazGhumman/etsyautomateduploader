@@ -1,0 +1,19 @@
+{
+  "keystring": "YOUR_ETSY_KEYSTRING",
+  "shared_secret": "YOUR_ETSY_SHARED_SECRET",
+  "redirect_port": 3003,
+  "shop_id": null,
+
+  "defaults": {
+    "who_made": "i_did",
+    "when_made": "made_to_order",
+    "type": "download",
+    "quantity": 999,
+    "is_supply": false,
+    "should_auto_renew": true,
+
+    "shipping_profile_id": null,
+    "return_policy_id": null,
+    "readiness_state_id": null
+  }
+}
