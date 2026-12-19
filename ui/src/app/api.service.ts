@@ -80,6 +80,16 @@ export type UploadEvent =
 
 export interface Toast { id: number; kind: 'ok' | 'error' | 'info'; text: string; }
 
+export const SERVER_DOWN =
+  'Can’t reach the uploader. Is the “Start Uploader” window still open? Start it again, then refresh this page.';
+
+/** fetch() that turns "Failed to fetch" (server not running) into a clear message. */
+async function serverFetch(url: string, init?: RequestInit): Promise<Response> {
+  if (location.protocol === 'file:') throw new Error('Open the app at http://localhost:4310 (double-click Start Uploader.bat), not the HTML file directly.');
+  try { return await fetch(url, init); }
+  catch { throw new Error(SERVER_DOWN); }
+}
+
 @Injectable({ providedIn: 'root' })
 export class Api {
   readonly status = signal<Status | null>(null);
@@ -95,7 +105,7 @@ export class Api {
   }
 
   async req<T>(method: string, url: string, body?: unknown): Promise<T> {
-    const res = await fetch('/api/' + url, {
+    const res = await serverFetch('/api/' + url, {
       method,
       headers: body !== undefined ? { 'Content-Type': 'application/json' } : {},
       body: body !== undefined ? JSON.stringify(body) : undefined,
@@ -158,7 +168,7 @@ export class Api {
     return this.replace(await this.req<ListingSummary>('POST', this.path(name) + '/reset-upload'));
   }
   async uploadAsset(name: string, kind: 'images' | 'files', file: File) {
-    const res = await fetch(`/api/${this.path(name)}/${kind}?filename=${encodeURIComponent(file.name)}`, {
+    const res = await serverFetch(`/api/${this.path(name)}/${kind}?filename=${encodeURIComponent(file.name)}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/octet-stream' },
       body: file,
@@ -179,7 +189,7 @@ export class Api {
 
   // ---- upload (streams progress as NDJSON) ----
   async upload(names: string[], publish: boolean, onEvent: (e: UploadEvent) => void) {
-    const res = await fetch('/api/upload', {
+    const res = await serverFetch('/api/upload', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ names, publish }),

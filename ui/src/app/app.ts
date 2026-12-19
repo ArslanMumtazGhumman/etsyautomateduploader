@@ -38,7 +38,7 @@ type Page = 'listings' | 'upload' | 'settings';
 
       <main class="main" [class.flush]="page() === 'listings'">
         @if (error()) {
-          <div class="callout warn"><div>Can't reach the uploader server. Is <code>npm start</code> still running? ({{ error() }})</div>
+          <div class="callout warn"><div>{{ error() }}</div>
             <button class="btn ghost sm" (click)="init()">Retry</button></div>
         }
         @switch (page()) {
