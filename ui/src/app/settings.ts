@@ -139,7 +139,9 @@ import { Api } from './api.service';
           <label class="field">
             <span>When was it made</span>
             <select [(ngModel)]="defaults['when_made']">
+              <option value="">Automatic (digital: 2020–2026, physical: made to order)</option>
               <option value="made_to_order">Made to order</option>
+              <option value="2020_2026">2020 – 2026</option>
               <option value="2010_2019">2010 – 2019</option>            </select>
           </label>
           <label class="field">
@@ -231,7 +233,7 @@ export class Settings implements OnInit, OnDestroy {
     this.keystring = s.keystring;
     this.port = s.redirect_port;
     this.defaults = {
-      type: 'download', who_made: 'i_did', when_made: 'made_to_order', quantity: 999, should_auto_renew: true,
+      type: 'download', who_made: 'i_did', when_made: '', quantity: 999, should_auto_renew: true,
       shipping_profile_id: null, return_policy_id: null, readiness_state_id: null,
       ...s.defaults,
     };

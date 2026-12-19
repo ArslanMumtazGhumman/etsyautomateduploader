@@ -250,6 +250,9 @@ details.advanced summary { cursor: pointer; color: var(--muted); margin-bottom: 
 .drop-row { min-height: 0; flex-direction: row; gap: 8px; padding: 14px; margin-top: 8px; }
 .drop-tile:hover, .drop-row:hover, .drop-tile.hot, .drop-row.hot { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
 .drop-tile .plus { font-size: 28px; line-height: 1; }
+.video-row { display: flex; align-items: center; gap: 14px; }
+.video-row video { width: 220px; max-height: 160px; border-radius: 8px; background: #000; }
+.issue.small { font-size: 12.5px; margin: 6px 0 0; }
 .file-row { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--border); }
 .file-icon {
   width: 40px; height: 40px; border-radius: 7px; background: var(--sunken); display: grid; place-items: center;

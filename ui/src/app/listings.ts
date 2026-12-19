@@ -1,6 +1,10 @@
 import { Component, computed, inject, output, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { Api, Listing, ListingSummary, TaxNode, listingBadge } from './api.service';
+import { Api, AssetKind, CategoryProperty, Listing, ListingSummary, TaxNode, listingBadge } from './api.service';
+
+const normKey = (s: string) => String(s ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+// Shown first in the "Attributes" list, because shoppers filter on them.
+const KEY_PROPS = ['holiday', 'occasion', 'primarycolor', 'secondarycolor'];
 import { TagInput } from './tag-input';
 
 const normalize = (l: Listing) => JSON.stringify(l, Object.keys(l).sort());
@@ -124,6 +128,13 @@ const normalize = (l: Listing) => JSON.stringify(l, Object.keys(l).sort());
                 </select>
               </label>
             </div>
+            <label class="field">
+              <span>Shop section <em class="count">optional · a new name is created in your shop on upload</em></span>
+              <input [(ngModel)]="draft.section" list="shop-sections" placeholder="e.g. Ramadan & Eid" />
+              <datalist id="shop-sections">
+                @for (s of sectionNames(); track s) { <option [value]="s"></option> }
+              </datalist>
+            </label>
           </section>
 
           <!-- Category -->
@@ -133,8 +144,37 @@ const normalize = (l: Listing) => JSON.stringify(l, Object.keys(l).sort());
               <div class="row gap category-current">
                 <span class="cat-path">{{ taxPath() ?? 'Category ' + draft.taxonomy_id }}</span>
                 <span class="muted small mono">#{{ draft.taxonomy_id }}</span>
-                <button class="btn ghost sm" (click)="draft.taxonomy_id = null; taxPath.set(null)">Change</button>
+                <button class="btn ghost sm" (click)="draft.taxonomy_id = null; taxPath.set(null); props.set([])">Change</button>
               </div>
+              @if (propsLoading()) {
+                <p class="muted small mt"><span class="spinner xs"></span> Loading attributes…</p>
+              } @else if (props().length) {
+                <h3 class="mt">Attributes <span class="muted small">· holiday, occasion, colors… set on Etsy automatically on upload</span></h3>
+                <div class="grid3">
+                  @for (p of visibleProps(); track p.property_id) {
+                    <label class="field">
+                      <span>{{ p.display_name }}</span>
+                      <select [ngModel]="propValue(p)" (ngModelChange)="setProp(p, $event)">
+                        <option value="">—</option>
+                        @for (v of p.values; track v) { <option [value]="v">{{ v }}</option> }
+                        @if (propValue(p) && !p.values.includes(propValue(p))) {
+                          <option [value]="propValue(p)">{{ propValue(p) }} (not an Etsy choice)</option>
+                        }
+                      </select>
+                    </label>
+                  }
+                </div>
+                @if (props().length > visibleProps().length || showAllProps()) {
+                  <button class="btn ghost sm" (click)="showAllProps.set(!showAllProps())">
+                    {{ showAllProps() ? 'Show fewer' : 'Show all ' + props().length + ' attributes' }}
+                  </button>
+                }
+              } @else if (propsError()) {
+                <p class="muted small mt">{{ propsError() }}</p>
+              }
+              @for (k of unknownPropKeys(); track k) {
+                <p class="issue warn small">⚠ "{{ k }}: {{ draft.properties?.[k] }}" isn't an attribute of this category, so it will be skipped.</p>
+              }
             } @else {
               <div class="tax-search">
                 <input type="search" placeholder="Search categories, e.g. “digital prints” or “mug”" [(ngModel)]="taxQuery" (input)="searchTax()" />
@@ -187,6 +227,29 @@ const normalize = (l: Listing) => JSON.stringify(l, Object.keys(l).sort());
                 </label>
               }
             </div>
+          </section>
+
+          <!-- Video -->
+          <section class="card">
+            <h3>Video <span class="muted small">· optional · 1 per listing, 5–15 seconds, .mp4 or .mov, up to 100 MB</span></h3>
+            @for (v of cur.videos; track v.name) {
+              <div class="video-row">
+                <video [src]="api.assetUrl(cur.name, 'video', v.name, cur.modified)" controls muted preload="metadata"></video>
+                <div class="grow">
+                  <div>{{ v.name }}</div>
+                  <div class="muted small">{{ size(v.size) }}</div>
+                  @if (cur.upload?.video_done === v.name) { <span class="badge live">sent to Etsy</span> }
+                </div>
+                <button class="btn ghost sm danger-text" (click)="deleteAsset('video', v.name)">Remove</button>
+              </div>
+            }
+            @if (!cur.videos.length) {
+              <label class="drop-row" [class.hot]="dropHot() === 'video'"
+                     (dragover)="fileDragOver($event, 'video')" (dragleave)="dropHot.set(null)" (drop)="dropFiles($event, 'video')">
+                <input type="file" accept=".mp4,.mov,video/mp4,video/quicktime" hidden (change)="pickFiles($event, 'video')" />
+                + Add video <span class="muted small">or drop it here</span>
+              </label>
+            }
           </section>
 
           <!-- Digital files -->
@@ -290,10 +353,17 @@ export class Listings {
   readonly taxPath = signal<string | null>(null);
   private taxTimer: any;
 
+  // category attributes (holiday, occasion, colors…)
+  readonly props = signal<CategoryProperty[]>([]);
+  readonly propsLoading = signal(false);
+  readonly propsError = signal<string | null>(null);
+  readonly showAllProps = signal(false);
+  private propsFor: number | null = null;
+
   // images
   readonly dragIndex = signal<number | null>(null);
   readonly overIndex = signal<number | null>(null);
-  readonly dropHot = signal<'images' | 'files' | null>(null);
+  readonly dropHot = signal<AssetKind | null>(null);
   readonly uploadingCount = signal(0);
 
   // new dialog
@@ -334,10 +404,72 @@ export class Listings {
     this.taxPath.set(null);
     this.taxResults.set([]);
     this.taxQuery = '';
+    this.props.set([]);
+    this.propsFor = null;
+    this.showAllProps.set(false);
     if (s.listing.taxonomy_id) {
       const id = s.listing.taxonomy_id;
       this.api.taxonomyById(id).then((t) => { if (this.draft.taxonomy_id === id) this.taxPath.set(t?.path ?? null); }).catch(() => {});
+      this.loadProps(id);
     }
+    if (!this.api.shop() && this.api.status()?.loggedIn) this.api.loadShop().catch(() => {});
+  }
+
+  // ---- shop sections & attributes ----
+  sectionNames() {
+    const secs = this.api.shop()?.sections;
+    const names = Array.isArray(secs) ? secs.map((s) => s.title) : [];
+    for (const l of this.api.listings()) if (l.listing.section && !names.includes(l.listing.section)) names.push(l.listing.section);
+    return names.sort();
+  }
+
+  private async loadProps(id: number) {
+    if (this.propsFor === id) return;
+    this.propsFor = id;
+    this.propsLoading.set(true);
+    this.propsError.set(null);
+    try {
+      const list = await this.api.categoryProperties(id);
+      if (this.draft.taxonomy_id !== id) return;
+      const rank = (p: CategoryProperty) => {
+        const i = KEY_PROPS.indexOf(normKey(p.name));
+        return i < 0 ? KEY_PROPS.length : i;
+      };
+      this.props.set([...list].sort((a, b) => rank(a) - rank(b)));
+    } catch (e: any) {
+      this.props.set([]);
+      this.propsError.set(e.message.includes('config.json') ? 'Add your Etsy keys in Settings to see attributes for this category.' : "Couldn't load attributes: " + e.message);
+    } finally { this.propsLoading.set(false); }
+  }
+
+  visibleProps() {
+    const all = this.props();
+    if (this.showAllProps()) return all;
+    const key = all.filter((p) => KEY_PROPS.includes(normKey(p.name)) || this.propValue(p));
+    return key.length ? key : all.slice(0, 6);
+  }
+
+  private propKey(p: CategoryProperty) {
+    return Object.keys(this.draft.properties ?? {}).find((k) => normKey(k) === normKey(p.name) || normKey(k) === normKey(p.display_name));
+  }
+  propValue(p: CategoryProperty): string {
+    const k = this.propKey(p);
+    const raw = k ? this.draft.properties![k] : '';
+    const v = String((Array.isArray(raw) ? raw[0] : raw) ?? '');
+    // show "red" as Etsy's "Red": upload matches choices the same way
+    return p.values.find((o) => normKey(o) === normKey(v)) ?? v;
+  }
+  setProp(p: CategoryProperty, value: string) {
+    const props = { ...(this.draft.properties ?? {}) };
+    const k = this.propKey(p);
+    if (k) delete props[k];
+    if (value) props[p.display_name] = value;
+    this.draft.properties = Object.keys(props).length ? props : undefined;
+  }
+  unknownPropKeys() {
+    if (!this.props().length) return [];
+    return Object.keys(this.draft.properties ?? {}).filter(
+      (k) => !this.props().some((p) => normKey(k) === normKey(p.name) || normKey(k) === normKey(p.display_name)));
   }
 
   confirmLeave() {
@@ -408,6 +540,7 @@ export class Listings {
     this.taxPath.set(t.path);
     this.taxResults.set([]);
     this.taxQuery = '';
+    this.loadProps(t.id);
   }
 
   // ---- images & files ----
@@ -440,29 +573,31 @@ export class Listings {
     } catch (err: any) { this.api.toast(err.message, 'error'); }
   }
 
-  fileDragOver(e: DragEvent, kind: 'images' | 'files') {
+  fileDragOver(e: DragEvent, kind: AssetKind) {
     if (this.dragIndex() !== null) return;
     e.preventDefault();
     this.dropHot.set(kind);
   }
-  dropFiles(e: DragEvent, kind: 'images' | 'files') {
+  dropFiles(e: DragEvent, kind: AssetKind) {
     e.preventDefault();
     this.dropHot.set(null);
     if (this.dragIndex() !== null) return;
     this.addFiles([...(e.dataTransfer?.files ?? [])], kind);
   }
-  pickFiles(e: Event, kind: 'images' | 'files') {
+  pickFiles(e: Event, kind: AssetKind) {
     const input = e.target as HTMLInputElement;
     this.addFiles([...(input.files ?? [])], kind);
     input.value = '';
   }
-  private async addFiles(files: File[], kind: 'images' | 'files') {
+  private async addFiles(files: File[], kind: AssetKind) {
     const cur = this.current();
     if (!cur || !files.length) return;
-    const room = (kind === 'images' ? 10 - cur.images.length : 5 - cur.files.length);
-    if (files.length > room) { this.api.toast(`Only ${room} more ${kind === 'images' ? 'photo(s)' : 'file(s)'} allowed; extra ones skipped`, 'info'); files = files.slice(0, room); }
-    const big = files.filter((f) => f.size > 20 * 1024 * 1024);
-    if (big.length) { this.api.toast(`${big.map((f) => f.name).join(', ')} is over 20 MB`, 'error'); files = files.filter((f) => !big.includes(f)); }
+    const room = kind === 'images' ? 10 - cur.images.length : kind === 'video' ? 1 - cur.videos.length : 5 - cur.files.length;
+    const what = kind === 'images' ? 'photo(s)' : kind === 'video' ? 'video' : 'file(s)';
+    if (files.length > room) { this.api.toast(`Only ${room} more ${what} allowed; extra ones skipped`, 'info'); files = files.slice(0, room); }
+    const limitMb = kind === 'video' ? 100 : 20;
+    const big = files.filter((f) => f.size > limitMb * 1024 * 1024);
+    if (big.length) { this.api.toast(`${big.map((f) => f.name).join(', ')} is over ${limitMb} MB`, 'error'); files = files.filter((f) => !big.includes(f)); }
     this.uploadingCount.set(files.length);
     for (const f of files) {
       try { await this.api.uploadAsset(cur.name, kind, f); }
@@ -470,7 +605,7 @@ export class Listings {
       this.uploadingCount.update((n) => n - 1);
     }
   }
-  async deleteAsset(kind: 'images' | 'files', file: string) {
+  async deleteAsset(kind: AssetKind, file: string) {
     const cur = this.current();
     if (!cur) return;
     const idx = cur.images.indexOf(file);

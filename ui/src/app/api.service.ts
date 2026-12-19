@@ -14,6 +14,8 @@ export interface Listing {
   who_made?: string;
   when_made?: string;
   image_alt_texts?: string[];
+  section?: string;
+  properties?: Record<string, string | string[]>;
   shipping_profile_id?: number | null;
   return_policy_id?: number | null;
   readiness_state_id?: number | null;
@@ -25,6 +27,8 @@ export interface UploadState {
   published: boolean;
   images_done: string[];
   files_done: string[];
+  video_done: string | null;
+  properties_done: boolean;
 }
 
 export interface ListingSummary {
@@ -33,6 +37,7 @@ export interface ListingSummary {
   effective: Listing;
   images: string[];
   files: { name: string; size: number }[];
+  videos: { name: string; size: number }[];
   errors: string[];
   warnings: string[];
   upload: UploadState | null;
@@ -67,7 +72,11 @@ export interface ShopInfo {
     max_processing_time: number;
     processing_time_unit: string;
   }>;
+  sections: Maybe<{ shop_section_id: number; title: string }>;
 }
+
+export interface CategoryProperty { property_id: number; name: string; display_name: string; values: string[]; multi: boolean; }
+export type AssetKind = 'images' | 'files' | 'video';
 
 export interface TaxNode { id: number; path: string; leaf: boolean; }
 
@@ -135,6 +144,7 @@ export class Api {
   }
   taxonomy(q: string) { return this.req<TaxNode[]>('GET', 'taxonomy?q=' + encodeURIComponent(q)); }
   taxonomyById(id: number) { return this.req<TaxNode | null>('GET', 'taxonomy?id=' + id); }
+  categoryProperties(id: number) { return this.req<CategoryProperty[]>('GET', 'taxonomy?properties=' + id); }
 
   // ---- listings ----
   async refreshListings() {
@@ -167,7 +177,7 @@ export class Api {
   async resetUpload(name: string) {
     return this.replace(await this.req<ListingSummary>('POST', this.path(name) + '/reset-upload'));
   }
-  async uploadAsset(name: string, kind: 'images' | 'files', file: File) {
+  async uploadAsset(name: string, kind: AssetKind, file: File) {
     const res = await serverFetch(`/api/${this.path(name)}/${kind}?filename=${encodeURIComponent(file.name)}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/octet-stream' },
@@ -177,14 +187,15 @@ export class Api {
     if (!res.ok) throw new Error(data?.error ?? res.statusText);
     return this.replace(data as ListingSummary);
   }
-  async deleteAsset(name: string, kind: 'images' | 'files', file: string) {
+  async deleteAsset(name: string, kind: AssetKind, file: string) {
     return this.replace(await this.req<ListingSummary>('DELETE', `${this.path(name)}/${kind}/${encodeURIComponent(file)}`));
   }
   async reorderImages(name: string, order: string[]) {
     return this.replace(await this.req<ListingSummary>('PUT', `${this.path(name)}/images/order`, { order }));
   }
-  imageUrl(name: string, file: string, v = 0) {
-    return `/api/${this.path(name)}/images/${encodeURIComponent(file)}?v=${v}`;
+  imageUrl(name: string, file: string, v = 0) { return this.assetUrl(name, 'images', file, v); }
+  assetUrl(name: string, kind: AssetKind, file: string, v = 0) {
+    return `/api/${this.path(name)}/${kind}/${encodeURIComponent(file)}?v=${v}`;
   }
 
   // ---- upload (streams progress as NDJSON) ----

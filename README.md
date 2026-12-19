@@ -80,7 +80,11 @@ listings/
       02-frame.png
     files/              ← digital downloads only (max 5, ≤ 20 MB each)
       boho-sun.pdf
+    video/              ← optional: 1 listing video (.mp4/.mov, 5–15 s, ≤ 100 MB)
+      boho-sun.mp4
 ```
+
+Your listing folders are in `.gitignore`, so your paid files never go to GitHub. Only the sample listing is shared.
 
 **Tip:** name images `01-…`, `02-…` to control their order.
 
@@ -97,14 +101,16 @@ listings/
 | `tags` | | up to 13, each ≤ 20 characters |
 | `materials` | | up to 13 |
 | `who_made` | | `i_did` (default), `someone_else`, `collective` |
-| `when_made` | | default `made_to_order` |
+| `when_made` | | automatic: digital items get the newest range (`2020_2026`), physical items get `made_to_order` |
 | `image_alt_texts` | | list of alt texts, matching image order |
+| `section` | | shop section **name**, e.g. `"Ramadan & Eid"`. Created in your shop if it doesn't exist yet |
+| `properties` | | Etsy attributes for the category, e.g. `{ "Holiday": "Christmas", "Occasion": "Birthday", "Primary color": "Red" }`. Names and values are matched to Etsy's choices ignoring capitals; anything that doesn't match is skipped with a warning |
 | `shipping_profile_id`, `return_policy_id`, `readiness_state_id` | physical only | or set once in `config.json` defaults |
 
 Any value in a listing overrides the default in `config.json`. Other Etsy fields also work
 (`shop_section_id`, `is_personalizable`, `personalization_instructions`, `item_weight`, `styles`…).
 
-See `listings/example-printable-wall-art/` for a full example.
+See `listings/example-printable-wall-art/` for a full example. It's marked `"_example": true`, which hides it in the app and keeps it from ever being uploaded.
 
 **Ask Claude to fill these in:** *"Write listing.json files for these 5 designs using the format in the etsy-uploader README."*
 
@@ -137,6 +143,7 @@ Other options:
 - `node etsy.mjs upload D:\some\other\folder`: use a different listings folder
 
 ### Safe to re-run
+Each listing goes up in this order: draft (with its section) → photos → video → download files → attributes.
 Each listing folder gets a hidden `.etsy-upload.json` that records what was uploaded.
 - If an upload stops partway (internet drop, Etsy error), run the same command again. It **resumes**
   the same draft instead of creating a duplicate.

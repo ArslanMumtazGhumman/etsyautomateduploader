@@ -5,4 +5,8 @@ config.json
 tokens.json
 upload-log.csv
 .etsy-upload.json
-listings/.deleted/
+
+# Your own listings (paid files, videos, links) stay on your computer only.
+# The sample listing is the one exception.
+listings/*
+!listings/example-printable-wall-art/

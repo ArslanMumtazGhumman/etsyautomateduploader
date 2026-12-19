@@ -6,7 +6,6 @@
 
   "defaults": {
     "who_made": "i_did",
-    "when_made": "made_to_order",
     "type": "download",
     "quantity": 999,
     "is_supply": false,

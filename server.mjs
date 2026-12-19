@@ -10,8 +10,8 @@ import { exec } from "node:child_process";
 import { ROOT, loadConfig, readRawConfig, saveConfig, loadTokens, TOKENS_FILE } from "./lib/config.mjs";
 import { login } from "./lib/auth.mjs";
 import { EtsyClient } from "./lib/etsy.mjs";
-import { findListingFolders, loadListing, loadState } from "./lib/listings.mjs";
-import { getShopId, uploadOne, flattenTaxonomy, searchTaxonomy } from "./lib/uploader.mjs";
+import { findListingFolders, loadListing, loadState, VIDEO_EXT } from "./lib/listings.mjs";
+import { getShopId, uploadOne, flattenTaxonomy, searchTaxonomy, simplifyProperties } from "./lib/uploader.mjs";
 
 const PORT = Number(process.env.PORT || 4310);
 const LISTINGS = path.join(ROOT, "listings");
@@ -22,6 +22,7 @@ const MIME = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".json": "application/json",
   ".svg": "image/svg+xml", ".ico": "image/x-icon", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
   ".gif": "image/gif", ".webp": "image/webp", ".woff2": "font/woff2", ".pdf": "application/pdf", ".txt": "text/plain",
+  ".mp4": "video/mp4", ".mov": "video/quicktime",
 };
 
 fs.mkdirSync(LISTINGS, { recursive: true });
@@ -34,6 +35,19 @@ async function readBody(req, limit = 1024 * 1024) {
   const chunks = []; let size = 0;
   for await (const c of req) { size += c.length; if (size > limit) throw new HttpError(413, "Request too large"); chunks.push(c); }
   return Buffer.concat(chunks);
+}
+// Streams an uploaded file straight to disk (videos can be ~100 MB).
+function saveUpload(req, dest, limit) {
+  return new Promise((resolve, reject) => {
+    let size = 0, failed = false;
+    const out = fs.createWriteStream(dest);
+    const fail = (err) => { if (failed) return; failed = true; req.unpipe(out); out.destroy(); fs.rm(dest, { force: true }, () => {}); req.resume(); reject(err); };
+    req.on("data", (c) => { size += c.length; if (size > limit) fail(new HttpError(413, `File is over ${Math.round(limit / 1048576)} MB`)); });
+    req.on("error", fail);
+    out.on("error", fail);
+    out.on("finish", () => { if (!failed) resolve(); });
+    req.pipe(out);
+  });
 }
 const readJson = async (req) => { const b = await readBody(req); try { return b.length ? JSON.parse(b) : {}; } catch { throw new HttpError(400, "Invalid JSON"); } };
 
@@ -64,9 +78,11 @@ function summarize(folder) {
     effective: l.data ?? raw,
     images: (l.images ?? []).map((p) => path.basename(p)),
     files: (l.files ?? []).map((p) => ({ name: path.basename(p), size: fs.statSync(p).size })),
+    videos: (l.videos ?? []).map((p) => ({ name: path.basename(p), size: fs.statSync(p).size })),
     errors: l.errors, warnings: l.warnings,
     upload: state ? { listing_id: state.listing_id ?? null, published: !!state.published,
-      images_done: state.images_done ?? [], files_done: state.files_done ?? [] } : null,
+      images_done: state.images_done ?? [], files_done: state.files_done ?? [],
+      video_done: state.video_done ?? null, properties_done: !!state.properties_done } : null,
     modified: fs.statSync(path.join(folder, "listing.json")).mtimeMs,
   };
 }
@@ -75,6 +91,12 @@ let taxonomyCache = null;
 async function taxonomy() {
   if (!taxonomyCache) taxonomyCache = flattenTaxonomy((await new EtsyClient(loadConfig()).taxonomy()).results);
   return taxonomyCache;
+}
+
+const propertyCache = new Map();
+async function categoryProperties(id) {
+  if (!propertyCache.has(id)) propertyCache.set(id, simplifyProperties((await new EtsyClient(loadConfig()).taxonomyProperties(id)).results));
+  return propertyCache.get(id);
 }
 
 let loginState = { pending: false, error: null, url: null };
@@ -144,11 +166,17 @@ async function api(req, res, parts, url) {
       shipping: await safe(() => client.shippingProfiles(shopId)),
       returns: await safe(() => client.returnPolicies(shopId)),
       readiness: await safe(() => client.readinessStates(shopId)),
+      sections: await safe(() => client.shopSections(shopId)),
     });
   }
 
   if (resource === "taxonomy" && M === "GET") {
     const flat = await taxonomy();
+    const propsFor = url.searchParams.get("properties");
+    if (propsFor) {
+      if (!/^\d+$/.test(propsFor)) throw new HttpError(400, "Invalid category id");
+      return json(res, 200, await categoryProperties(propsFor));
+    }
     const id = url.searchParams.get("id");
     if (id) return json(res, 200, flat.find((n) => String(n.id) === id) ?? null);
     return json(res, 200, searchTaxonomy(flat, url.searchParams.get("q") ?? "", 50));
@@ -203,7 +231,7 @@ async function api(req, res, parts, url) {
       return json(res, 200, summarize(dir));
     }
 
-    if (sub === "images" || sub === "files") {
+    if (sub === "images" || sub === "files" || sub === "video") {
       const subdir = path.join(dir, sub);
       fs.mkdirSync(subdir, { recursive: true });
 
@@ -230,14 +258,18 @@ async function api(req, res, parts, url) {
         let fname = cleanFileName(url.searchParams.get("filename") ?? "upload");
         if (sub === "images" && !IMAGE_EXT.has(path.extname(fname).toLowerCase()))
           throw new HttpError(400, "Images must be .jpg, .png or .gif");
+        if (sub === "video") {
+          if (!VIDEO_EXT.has(path.extname(fname).toLowerCase())) throw new HttpError(400, "Video must be .mp4 or .mov");
+          if (fs.readdirSync(subdir).some((f) => VIDEO_EXT.has(path.extname(f).toLowerCase())))
+            throw new HttpError(400, "This listing already has a video. Remove it first (Etsy allows 1).");
+        }
         if (sub === "images" && !/^\d+[-_ ]/.test(fname)) {
           const count = fs.readdirSync(subdir).filter((f) => !f.startsWith(".")).length;
           fname = `${String(count + 1).padStart(2, "0")}-${fname}`;
         }
         let dest = path.join(subdir, fname), i = 2;
         while (fs.existsSync(dest)) { const e = path.extname(fname); dest = path.join(subdir, `${path.basename(fname, e)}-${i++}${e}`); }
-        const data = await readBody(req, 25 * 1024 * 1024);
-        fs.writeFileSync(dest, data);
+        await saveUpload(req, dest, (sub === "video" ? 100 : 20) * 1024 * 1024);
         return json(res, 201, summarize(dir));
       }
 
